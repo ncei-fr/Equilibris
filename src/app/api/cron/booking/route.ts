@@ -15,5 +15,6 @@ export async function GET(request: Request): Promise<Response> {
   const outbox = await processOutbox(50);
   // Empreintes d'IP anti-abus : effacées même sans nouvel envoi (promesse de la politique de confidentialité).
   await db()`DELETE FROM booking_attempts WHERE created_at < now() - interval '1 day'`;
+  await db()`DELETE FROM slot_holds WHERE expires_at < now() - interval '1 hour'`;
   return json(200, { reminders, ...outbox });
 }

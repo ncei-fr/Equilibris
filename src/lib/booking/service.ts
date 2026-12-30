@@ -102,7 +102,13 @@ function isOffered(days: DaySlots[], start: number): boolean {
 
 /* ---------- Réservation provisoire ---------- */
 
-export async function placeHold(typeKey: string, startIso: string): Promise<{ holdId: string; expiresAt: string } | null> {
+const MAX_ACTIVE_HOLDS = 3;
+
+export async function placeHold(
+  typeKey: string,
+  startIso: string,
+  ip: string,
+): Promise<{ holdId: string; expiresAt: string } | "too_many" | null> {
   const type = getType(typeKey);
   const start = Date.parse(startIso);
   if (!type || Number.isNaN(start)) return null;
@@ -112,15 +118,23 @@ export async function placeHold(typeKey: string, startIso: string): Promise<{ ho
 
   const b = blockedInterval(start, type.durationMin, bookingConfig.bufferMin);
   const sql = db();
-  const rows = await sql`
+  const h = hashIp(`hold:${ip}`);
+  // Le verrou fait passer une à une les demandes d'une même IP : une rafale ne contourne pas le plafond.
+  const [, [{ active }], rows] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${h}, 0))`,
+    sql`SELECT count(*)::int AS active FROM slot_holds WHERE ip_hash = ${h} AND expires_at > now()`,
+    sql`
     WITH purge AS (DELETE FROM slot_holds WHERE expires_at < now() - interval '1 hour')
-    INSERT INTO slot_holds (blocked, expires_at)
+    INSERT INTO slot_holds (blocked, expires_at, ip_hash)
     SELECT tstzrange(${new Date(b.start).toISOString()}, ${new Date(b.end).toISOString()}),
-           now() + make_interval(mins => ${bookingConfig.holdMinutes})
-    WHERE NOT EXISTS (
+           now() + make_interval(mins => ${bookingConfig.holdMinutes}), ${h}
+    WHERE (SELECT count(*) FROM slot_holds WHERE ip_hash = ${h} AND expires_at > now()) < ${MAX_ACTIVE_HOLDS}
+      AND NOT EXISTS (
       SELECT 1 FROM slot_holds WHERE expires_at > now()
         AND blocked && tstzrange(${new Date(b.start).toISOString()}, ${new Date(b.end).toISOString()}))
-    RETURNING id, expires_at`;
+    RETURNING id, expires_at`,
+  ]);
+  if (active >= MAX_ACTIVE_HOLDS) return "too_many";
   if (!rows[0]) return null;
   return { holdId: String(rows[0].id), expiresAt: new Date(rows[0].expires_at).toISOString() };
 }
@@ -148,17 +162,19 @@ export type BookingResult =
   | { ok: false; reason: "rate_limited" | "once_per_email" | "invalid" };
 
 const ATTEMPTS_PER_HOUR = 5;
+/** Plus haut que pour un envoi : un visiteur compare plusieurs créneaux avant de choisir. */
+export const HOLDS_PER_HOUR = 20;
 
 /** `scope` sépare les compteurs (ex. "contact:") ; vide pour la réservation, dont les empreintes restent inchangées. */
-export async function rateLimited(ip: string, scope = ""): Promise<boolean> {
+export async function rateLimited(ip: string, scope = "", max = ATTEMPTS_PER_HOUR): Promise<boolean> {
   const sql = db();
   const h = hashIp(scope + ip);
   const rows = await sql`
     WITH purge AS (DELETE FROM booking_attempts WHERE created_at < now() - interval '1 day'),
          ins AS (INSERT INTO booking_attempts (ip_hash) VALUES (${h}))
     SELECT count(*)::int AS n FROM booking_attempts WHERE ip_hash = ${h} AND created_at > now() - interval '1 hour'`;
-  // Le compte ne voit pas la ligne insérée par la même requête : la 6e tentative de l'heure est refusée.
-  return Number(rows[0].n) >= ATTEMPTS_PER_HOUR;
+  // Le compte ne voit pas la ligne insérée par la même requête : avec max = 5, la 6e tentative de l'heure est refusée.
+  return Number(rows[0].n) >= max;
 }
 
 async function alternatives(typeKey: string, start: number): Promise<string[]> {

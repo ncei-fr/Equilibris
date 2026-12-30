@@ -6,7 +6,8 @@ iCloud sert de miroir (calendrier dédié) et de source d'occupations.
 ## Parcours
 
 1. `/rendez-vous` : type de RDV → mode (cabinet, visio, téléphone) → semaine et créneau → coordonnées.
-2. Au clic sur un créneau, il est bloqué 10 min (`slot_holds`).
+2. Au clic sur un créneau, il est bloqué 10 min (`slot_holds`) ; en choisir un autre libère le précédent.
+   Par IP (empreinte seulement) : 20 essais par heure et 3 blocages actifs, sinon 429.
 3. À l'envoi, iCloud est relu sans cache ; le RDV est écrit en base (contrainte d'exclusion
    `appointments_no_overlap` : deux RDV ne peuvent jamais se chevaucher) puis la file
    `booking_outbox` pousse l'événement dans iCloud et envoie les emails, avec reprises.
@@ -25,6 +26,7 @@ iCloud sert de miroir (calendrier dédié) et de source d'occupations.
 | `src/lib/caldav/ics.ts` | Lecture des occupations (récurrences, journées entières, fuseaux) et écriture des .ics |
 | `src/lib/caldav/icloud.ts` | Accès CalDAV (tsdav) |
 | `db/002_booking.sql` | Tables, à exécuter une fois sur Neon |
+| `db/005_slot_holds_ip.sql` | Plafond de blocages par IP, à exécuter avant de déployer le code |
 
 Tests : `npx vitest run`.
 
