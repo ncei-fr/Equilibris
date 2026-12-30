@@ -150,7 +150,7 @@ export function BookingWidget({ types }: { types: AppointmentType[] }) {
       const res = await fetch("/api/booking/hold", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: type.key, start }),
+        body: JSON.stringify({ type: type.key, start, holdId: hold?.holdId }),
       });
       if (res.status === 409) {
         setNotice("Ce créneau vient d'être pris. Voici les disponibilités à jour.");
@@ -158,6 +158,15 @@ export function BookingWidget({ types }: { types: AppointmentType[] }) {
         return;
       }
       if (res.status === 503) return setUnavailable(true);
+      if (res.status === 429) {
+        const { error } = (await res.json()) as { error: string };
+        setNotice(
+          error === "too_many_holds"
+            ? `Plusieurs créneaux sont déjà réservés provisoirement depuis votre connexion. Réessayez dans ${bookingConfig.holdMinutes} minutes ou appelez-moi au ${site.phone.display}.`
+            : `Vous avez essayé beaucoup de créneaux en peu de temps. Réessayez dans une heure ou appelez-moi au ${site.phone.display} pour fixer le rendez-vous.`,
+        );
+        return;
+      }
       if (!res.ok) throw new Error();
       const h = (await res.json()) as { holdId: string; expiresAt: string };
       setHold({ ...h, start });
