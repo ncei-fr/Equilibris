@@ -73,10 +73,10 @@ export function BookingWidget({ types }: { types: AppointmentType[] }) {
   const firstWeek = bounds.first;
   const lastWeek = bounds.last;
 
-  /** Charge une semaine ; si elle est vide, avance jusqu'à `autoAdvance` semaines. */
-  const loadWeek = useCallback(async (t: AppointmentType, start: string, autoAdvance = 0) => {
+  /** Charge une semaine ; si elle est vide, avance jusqu'à `autoAdvance` semaines. `message` reste affiché pendant et après. */
+  const loadWeek = useCallback(async (t: AppointmentType, start: string, autoAdvance = 0, message = "") => {
     setLoading(true);
-    setNotice("");
+    setNotice(message);
     try {
       const last = mondayOf(addDays(parisToday(), bookingConfig.horizonDays));
       let monday = start;
@@ -153,8 +153,7 @@ export function BookingWidget({ types }: { types: AppointmentType[] }) {
         body: JSON.stringify({ type: type.key, start, holdId: hold?.holdId }),
       });
       if (res.status === 409) {
-        setNotice("Ce créneau vient d'être pris. Voici les disponibilités à jour.");
-        await loadWeek(type, week);
+        await loadWeek(type, week, 0, "Ce créneau vient d'être pris. Voici les disponibilités à jour.");
         return;
       }
       if (res.status === 503) return setUnavailable(true);
